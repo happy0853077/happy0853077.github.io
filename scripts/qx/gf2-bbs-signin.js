@@ -2,7 +2,7 @@ const ScriptName = "gf2-bbs-signin";
 
 const timeout = 7000; // 时间限制(ms)
 const retry_interval = 1000; // 失败自动重试间隔时间(ms)
-const retry_times = 3; // 失败自动重试次数
+const retry_times = 1; // 失败自动重试次数
 
 
 if ($environment.executor == 'rewrite-request-body') {
@@ -24,7 +24,6 @@ async function main() {
         $done();
     }
 
-    console.log(accounts);
     accounts = JSON.parse(accounts);
 
     for (let account of Object.keys(accounts)) {
@@ -83,7 +82,7 @@ async function signin(account, passwd) {
             };
             const token_resp = await $task.fetch(request);
             const token_data = JSON.parse(token_resp.body);
-            console.log(`token ${token_resp.statusCode} ${token_data.Code}`);
+            console.log(`token ${token_resp.statusCode}`);
 
             if (token_data.Code == -1) {
                 code = [1, `🚫账号${account}签到失败！`, "密码错误，请重新登录"];
@@ -97,21 +96,18 @@ async function signin(account, passwd) {
             let notifybody = '';
 
             url += "/community";
-            request.url = `${url}/task/get_current_sign_in_status`;
-            request.method = 'GET';
+            request.url = `${url}/task/sign_in_record`;
             request.headers.Authorization = token_data.data.account.token;
-            request.body = '';
+            request.body = '{}';
 
             const status_resp = await $task.fetch(request);
             const status_data = JSON.parse(status_resp.body);
             console.log(`status ${status_resp.statusCode} ${status_data.Code}`);
 
-            if (status_data.data.has_sign_in) {
+            if (status_data.data.normal.today_signed) {
                 notifybody = `❇️账号${account}今日已签到过！`;
             } else {
-                request.url = `${url}/task/sign_in`;
-                request.method = 'POST';
-                request.body = '{}';
+                request.url = `${url}/task/common_sign_in`;
 
                 const sign_resp = await $task.fetch(request);
                 const sign_data = JSON.parse(sign_resp.body);
@@ -119,11 +115,20 @@ async function signin(account, passwd) {
 
                 if (sign_data.Code == 0) {
                     notifybody = `✅账号${account}签到成功！`;
-                    reward[sign_data.data.get_item_name] = sign_data.data.get_item_count;
+                    reward[sign_data.data.normal.days[sign_data.data.normal.signed_count - 1].item_name] = sign_data.data.normal.days[sign_data.data.normal.signed_count - 1].item_count;
                 } else {
                     notifybody = `🚫账号${account}签到失败！错误： ${sign_data.Code}`;
                 }
             }
+
+            if (status_data.data.normal.can_repair) {
+                request.url = `${url}/task/sign_in_repair`;
+
+                const repair_resp = await $task.fetch(request);
+                const repair_data = JSON.parse(repair_resp.body);
+                console.log(`repair ${repair_resp.statusCode} ${repair_data.Code}`);
+            }
+
             console.log(`signin finished`);
 
             request.url = `${url}/topic/list?sort_type=1&category_id=1&query_type=1&last_tid=0&pub_time=0&reply_time=0&hot_value=0`;
@@ -155,10 +160,12 @@ async function signin(account, passwd) {
                         break;
                     }
                 }
+
                 while (topics.length > 0) {
                     request.url = `${url}/topic/${actions[i]}${topics[0]}?id=${topics[0]}`;
                     const topic_resp = await $task.fetch(request);
                     const topic_data = JSON.parse(topic_resp.body);
+
                     console.log(`${actions[i]} ${topics[0]} ${topic_resp.statusCode} ${topic_data.Code}`);
                     topics.shift();
                 }
@@ -191,9 +198,12 @@ async function signin(account, passwd) {
                         reward[exchangelist_data.data.list[i].item_name] = (reward[exchangelist_data.data.list[i].item_name] ?? 0) + exchangelist_data.data.list[i].item_count;
                         exchangelist_data.data.list[i].exchange_count ++;
                     } else if  (exchange_resp.statusCode != 200) {
-                        await sleep(1000);
+                        await sleep(1500);
+                    } else {
+                        throw new Error('兑换失败: ' + exchange_data.Code);
                     }
-                    await Promise.resolve();
+
+                    await sleep(0);
                 }
             }
             console.log(`exchange finished`);
@@ -201,8 +211,8 @@ async function signin(account, passwd) {
             code = Object.keys(reward).length > 0 ? [0, notifybody, `获得 ${Object.entries(reward).map(([item, quantity]) => `${item}*${quantity}`).join(' ')}`] : [0, '', notifybody];
         }
     } catch (error) {
-        console.log(error);
-        code = [1, `🚫账号${account}签到失败！`, `错误：${error}`];
+        console.log('error: ' + error.message);
+        code = [1, `🚫账号${account}签到失败！`, `错误：${error.message}`];
         return code;
     }
 
@@ -223,7 +233,7 @@ function savetoken() {
     accounts[account.account_name] = account.passwd;
 
     $prefs.setValueForKey(JSON.stringify(accounts), "gf2-bbs-accounts");
-    $notify(ScriptName, "✳️获取账号成功", account.account_name + ": " + account.passwd);
+    $notify(ScriptName, "✳️获取账号成功", account.account_name + ": " + account.passwd.slice(0, 4) + "*".repeat(8) + account.passwd.slice(-4));
 
     $done();
 }
